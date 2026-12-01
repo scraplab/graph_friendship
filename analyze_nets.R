@@ -394,6 +394,9 @@ table(udem$education)
 sort(table(udem$nationality))
 
 save(zcoef,ucoef,udem,spcz,spcu,spcp,file="coefficients.Rdata")
+# marginal-over-visual coefficients, cached separately (read by
+# lpm_within_trial.R, lpm_summary_stats.R, and replication_analysis_rq1_rq2.R)
+save(mcoef,file="mcoef.Rdata")
 
 
 
@@ -1340,12 +1343,15 @@ for (k in 1:2) {
     }
     box(bty = "l")
     ptitle(sprintf("PC%d scores", k))
-    cat(sprintf("panel %s plot width: %.3f in\n", c("E","F")[k], par("pin")[1]))
-    panel_letter(c("E","F")[k])
+    cat(sprintf("panel %s plot width: %.3f in\n", c("A","B")[k], par("pin")[1]))
+    panel_letter(c("A","B")[k])
 }
 
-# ---- G: age ----
-# G needs only "PC1 (nnnn)" on the left, so it is NOT aligned to E: a small
+# ---- C: age ----
+# CHANGED: was G/E -- relettered A/B/C now that this is rendered as its own
+# standalone figure (pca_demographics.pdf) rather than continuing the
+# lettering from pca_scree_loadings.pdf's A-D.
+# C needs only "PC1 (nnnn)" on the left, so it is NOT aligned to A: a small
 # margin lets it use the full figure width.
 par(mai = mai_of(g_left_in), mgp = c(3, inl(ax_in_tick), 0))
 tl  <- max(abs(c(age_res$tau, age_res$lo, age_res$hi)), na.rm = TRUE) * 1.5
@@ -1368,7 +1374,7 @@ for (j in 1:2) {
 }
 box(bty = "l")
 ptitle("Age")
-panel_letter("G")
+panel_letter("C")
 
 dev.off()
 cat(sprintf("\nwrote pca_demographics.pdf: %.2f x %.2f in\n",
@@ -1420,11 +1426,11 @@ p <- principal(zcoef_clean,2)   # CHANGED: was zcoef -- see predictor_registry a
 
 fit <- lm(p$scores[,1]~age+gender+sex+race+ethnicity+education+nationality,data=udemc)
 summary(fit)
-# Adjusted R-squared:  0.007839  
+# Adjusted R-squared:  0.008017
 
 fit <- lm(p$scores[,2]~age+gender+sex+race+ethnicity+education+nationality,data=udemc)
 summary(fit)
-# Adjusted R-squared:  0.04067
+# Adjusted R-squared:  0.04109
 
 
 
@@ -1479,7 +1485,7 @@ ord <- order(mzc, decreasing = FALSE)
 # number of stacked rows needed per added panel. This mirrors the panel
 # design already used for the same comparison in the Python notebook's
 # plot_group_results (zero-order / marginal-over-visual / unique).
-fig_height_in <- 8.5     # <- the knob; adjust if rows feel cramped/sparse
+fig_height_in <- 9.0     # placeholder -- re-derived below from leg_row_in once that's known
 fig_width_in  <- 9.5     # CHANGED: was 6.5 -- wider, per request (more room
                           # per plot column now that there are 3 of them)
 
@@ -1531,7 +1537,26 @@ leg_cgap      <- 0.05   # ADDED: explicit small lateral gap between category swa
 leg_hdr_h     <- 0.16   # vertical room for the category-name header above the swatches
 leg_row_lab_w <- max(strwidth(c("Zero-order","Partial"), units = "inches", cex = txt_cex)) + 0.06
 leg_need_h    <- leg_hdr_h + 2*leg_sq + leg_rgap
-axis_legend_in <- max(axis_in, leg_need_h)   # the shared bottom row's height
+# CHANGED: the legend no longer shares the axis row (see draw_legend/layout
+# changes below) -- it gets its own dedicated row underneath the predictor-
+# name column instead, sized just large enough to clear the rotated (60deg)
+# category header text and hold its own content, with a small fixed margin
+# above and below -- not a generic fixed pad, which used to leave a large
+# unused strip of blank space below the actual content.
+axis_legend_in <- axis_in
+hdr_rise       <- max(strwidth(catnames, units = "inches", cex = txt_cex)) * sin(60*pi/180)
+top_pad_leg    <- hdr_rise + 0.03 - leg_hdr_h + 0.06
+bottom_pad_leg <- 0.06
+leg_row_in     <- top_pad_leg + leg_need_h + bottom_pad_leg - axis_legend_in
+stopifnot(leg_row_in > 0)
+# CHANGED: fig_height_in re-derived here instead of staying at its earlier
+# fixed 9.0 -- that value baked in the legend row's OLD, larger height
+# (leg_need_h + 0.08), so once leg_row_in shrank to match its actual
+# content, keeping fig_height_in fixed would have just handed the freed
+# space to the predictor rows (via hpu) instead of shortening the page.
+# 8.5 is the original (pre-legend-row) page height; leg_row_in is the only
+# height added on top of it.
+fig_height_in <- 8.5 + leg_row_in
 
 # ADDED: header row, holding both the descriptive column header
 # ("Zero-order"/"Marginal over visual"/"Partial") and the bare panel
@@ -1554,10 +1579,11 @@ bg <- 2*g   # between-predictor gap weight (proportional analog of the old
             # 4*g, scaled down to match the smaller per-predictor block size)
 
 W   <- vn*2 + (vn-1)*bg               # predictor-block weight (page-height independent)
-hpu <- (fig_height_in - h_header_in - axis_legend_in)/W    # inches per weight unit
+hpu <- (fig_height_in - h_header_in - axis_legend_in - leg_row_in)/W    # CHANGED: leg_row_in now subtracted too
 stopifnot(hpu > 0)
 header_weight <- h_header_in/hpu
 axis_weight   <- axis_legend_in/hpu
+leg_weight    <- leg_row_in/hpu   # ADDED: legend's own row weight
 
 heights <- c(header_weight)   # ADDED: header row first, matches row_of below starting at index 2
 row_of  <- integer(vn)    # layout-row index of each predictor's (hist) row
@@ -1566,6 +1592,7 @@ for (i in seq_len(vn)) {
     row_of[i] <- length(heights) - 1
     if (i < vn) heights <- c(heights, bg) else heights <- c(heights, axis_weight)
 }
+heights <- c(heights, leg_weight)   # ADDED: legend's own row, at the very bottom
 stopifnot(abs(sum(heights)*hpu - fig_height_in) < 1e-6)   # weights really fill the page
 total_rows <- length(heights)
 
@@ -1614,13 +1641,20 @@ for (i in seq_len(vn)) {
     npanel <- npanel + 1L; lmat[r+2, 2] <- npanel   # between-gap / axis, col 2 (zero-order)
     npanel <- npanel + 1L; lmat[r+2, 3] <- npanel   # between-gap / axis, col 3 (marginal)
     npanel <- npanel + 1L; lmat[r+2, 4] <- npanel   # between-gap / axis, col 4 (partial)
-    if (i == vn) { npanel <- npanel + 1L; lmat[r+2, 1] <- npanel }   # legend, col 1, same row as the axes
+    # CHANGED: legend no longer assigned here (used to share the axis row,
+    # col 1) -- moved to its own dedicated row below, after this loop.
 }
+npanel <- npanel + 1L; lmat[r+2, 1] <- npanel; lmat[total_rows, 1] <- npanel   # CHANGED: legend now spans the axis row too, closing the blank gap that used to sit above it in column 1
 
 pdf("combined_regression.pdf", height = fig_height_in, width = fig_width_in)
 layout(lmat, widths = c(lab_mid_in, col_w3[1], col_w3[2], col_w3[3]), heights = heights)
-xlim <- c(-.4, .4)   # CHANGED: was c(-1,1) -- this is now only the DISPLAYED window
-star_off <- 0.05 * diff(xlim)   # significance-star offset, scaled to the new (narrower) range
+# CHANGED: panels A/B (zero-order, marginal-over-visual) now use an
+# asymmetric displayed window, -0.2 to 0.4, instead of the same symmetric
+# range as panel C -- per request. Panel C (partial) is unchanged.
+xlim_AB  <- c(-0.2, 0.4)
+xlim_C   <- c(-.4, .4)
+star_off_AB <- 0.05 * diff(xlim_AB)   # significance-star offset, scaled to each panel's own range
+star_off_C  <- 0.05 * diff(xlim_C)
 
 # CHANGED: hist() bins must span the full data range or it errors ("some
 # 'x' not counted; maybe 'breaks' do not span range of 'x'") -- coefficients
@@ -1629,9 +1663,13 @@ star_off <- 0.05 * diff(xlim)   # significance-star offset, scaled to the new (n
 # ucoef, symmetric about 0); n_breaks is scaled up from the original
 # 100-over-range-2 bin width so bars keep the same visual density inside
 # the (narrower) displayed window regardless of how wide the data actually
-# go.
+# go. xlim_ref (the original, symmetric +-0.4 window) is kept purely as
+# this scaling's reference point, so the *2 below means exactly "double
+# the bins" and nothing else shifts as a side effect of panels A/B's new,
+# differently-sized display window.
+xlim_ref <- c(-.4, .4)
 bk_lim   <- c(-1, 1) * max(abs(c(zcoef, ucoef, mcoef)), na.rm = TRUE)
-n_breaks <- max(20, round(100 * diff(bk_lim) / diff(xlim)))
+n_breaks <- max(20, round(100 * diff(bk_lim) / diff(xlim_ref))) * 2   # CHANGED: *2, doubled bin count
 
 # ADDED: dedicated header row (A/B/C letter + descriptive column header,
 # at the same height) -- replaces the old in-panel draw_panel_letter(),
@@ -1651,7 +1689,7 @@ draw_header <- function(letter, label, ml, mr) {
 # the class of bug this file's predictor_registry refactor was meant to
 # stop recurring elsewhere. Each takes ml/mr (left/right margin, inches) so
 # the caller can reserve side_pad_in on only the page-edge side of a panel.
-draw_hist <- function(x, col_fill, m, psym, ml, mr) {
+draw_hist <- function(x, col_fill, m, psym, ml, mr, xlim, star_off) {
     par(mai = c(0, ml, top_pad_in, mr), lwd = 0.1)
     hh <- hist(x, 100, axes = F, xlab = "", ylab = "", main = "", border = "white",
                col = col_fill, breaks = seq(bk_lim[1], bk_lim[2], length.out = n_breaks),
@@ -1659,19 +1697,19 @@ draw_hist <- function(x, col_fill, m, psym, ml, mr) {
     if (m > 0) text(quantile(x, .95, na.rm = TRUE) + star_off, max(hh$density)/2, psym, cex = txt_cex)
     else       text(quantile(x, .05, na.rm = TRUE) - star_off, max(hh$density)/2, psym, cex = txt_cex)
 }
-draw_box <- function(x, col_fill, border_col, ml, mr) {
+draw_box <- function(x, col_fill, border_col, ml, mr, xlim) {
     par(mai = c(0, ml, top_pad_in, mr), lwd = 1)
     abline(v = 0, lty = 1, col = rgb(0,0,0,.5))
     boxplot(x, horizontal = T, axes = F, xlab = "", ylab = "", main = "", ylim = xlim,
             notch = T, pch = 20, cex = .1, col = col_fill, border = border_col, lwd=.2)
     abline(v = 0, lty = 1, col = rgb(0,0,0,.5))
 }
-draw_gap <- function(ml, mr) {
+draw_gap <- function(ml, mr, xlim) {
     par(mai = c(0, ml, 0, mr))
     plot(0, 0, col = "white", xlim = xlim, axes = F, xlab = "", ylab = "", main = "")
     abline(v = 0, lty = 1, col = rgb(0,0,0,.5))
 }
-draw_axis_row <- function(ml, mr) {
+draw_axis_row <- function(ml, mr, xlim) {
     par(mai = c(axis_mai_in, ml, 0, mr), mgp = c(1.8, 0.35, 0), tcl = -0.25)
     plot(0, 0, col = "white", xlim = xlim, axes = F, xlab = "Regression coefficient", cex.lab = txt_cex)
     abline(v = 0, lty = 1, col = rgb(0,0,0,.5))
@@ -1682,7 +1720,7 @@ draw_axis_row <- function(ml, mr) {
 # (there's no "controlling for visual" version of a visual predictor
 # itself). Mirrors draw_gap's zero-reference-line continuation; called
 # once with a label for the hist slot and once without for the box slot.
-draw_blank <- function(ml, mr, label = NULL) {
+draw_blank <- function(ml, mr, xlim, label = NULL) {
     par(mai = c(0, ml, top_pad_in, mr))
     plot(0, 0, col = "white", xlim = xlim, axes = F, xlab = "", ylab = "", main = "")
     abline(v = 0, lty = 1, col = rgb(0,0,0,.5))
@@ -1717,11 +1755,26 @@ draw_blank <- function(ml, mr, label = NULL) {
 # test-rendering with "Network" directly above a long predictor name).
 draw_legend <- function() {
     par(mai = c(0,0,0,0))
-    plot(0, 0, col = "white", xlim = c(0, lab_mid_in), ylim = c(0, axis_legend_in), xlab = "", ylab = "",
+    # CHANGED: now drawn across the merged axis-row + legend-row region in
+    # column 1 (see the lmat edit above), so its ylim spans both rows'
+    # worth of inches -- and the content is top-anchored (small top_pad_leg
+    # only) instead of vertically centered in just its own row, closing the
+    # gap that used to separate it from the predictor-label column above.
+    merged_h <- axis_legend_in + leg_row_in
+    plot(0, 0, col = "white", xlim = c(0, lab_mid_in), ylim = c(0, merged_h), xlab = "", ylab = "",
          main = "", axes = FALSE, xaxs = "i", yaxs = "i")
     ncat  <- length(catnames)
-    x_lo  <- leg_row_lab_w
-    y_top <- axis_legend_in - (axis_legend_in - leg_need_h)/2   # vertically centered in the row
+    # CHANGED: shifted right so the legend's content is flush against the
+    # column's right edge (lab_mid_in), exactly like the predictor-name
+    # labels directly above it (which sit at adj=c(1,.5), x=1 i.e. flush
+    # right) -- previously the legend started flush left instead.
+    content_w <- leg_row_lab_w + ncat*(leg_sq + leg_cgap)
+    x_shift   <- lab_mid_in - content_w
+    x_lo  <- leg_row_lab_w + x_shift
+    # top_pad_leg/hdr_rise: computed once, above, alongside leg_row_in's own
+    # sizing (so leg_row_in is sized to match exactly, with no leftover
+    # blank space below the content) -- reused here rather than recomputed.
+    y_top <- merged_h - top_pad_leg
     y_hdr <- y_top - leg_hdr_h
     y_z1 <- y_hdr;           y_z2 <- y_z1 - leg_sq
     y_p1 <- y_z2 - leg_rgap; y_p2 <- y_p1 - leg_sq
@@ -1753,8 +1806,8 @@ for (i in seq_len(vn)) {
     text(1, 0, ponames[p], adj = c(1,.5), cex = txt_cex, xpd = NA)
 
     # ---- zero-order hist + box (panel column 2) ----
-    draw_hist(zcoef[,p], col_dark[p], mzc[p], zpsym[p], col2_ml, col2_mr)
-    draw_box (zcoef[,p], col_dark[p], "grey40", col2_ml, col2_mr)
+    draw_hist(zcoef[,p], col_dark[p], mzc[p], zpsym[p], col2_ml, col2_mr, xlim_AB, star_off_AB)
+    draw_box (zcoef[,p], col_dark[p], "grey40", col2_ml, col2_mr, xlim_AB)
 
     # ---- marginal-over-visual hist + box (panel column 3) ----
     # ADDED: blank placeholder for vdist/vecc (no "controlling for visual"
@@ -1764,25 +1817,25 @@ for (i in seq_len(vn)) {
     # "grey58" -> "grey75" -- no more intermediate shade (see the colors
     # comment above).
     if (visualidx[p]) {
-        draw_blank(col3_ml, col3_mr, label = "(baseline)")
-        draw_blank(col3_ml, col3_mr)
+        draw_blank(col3_ml, col3_mr, xlim_AB, label = "(baseline)")
+        draw_blank(col3_ml, col3_mr, xlim_AB)
     } else {
-        draw_hist(mcoef[,p], col_light[p], mmc[p], mpsym[p], col3_ml, col3_mr)
-        draw_box (mcoef[,p], col_light[p], "grey75", col3_ml, col3_mr)
+        draw_hist(mcoef[,p], col_light[p], mmc[p], mpsym[p], col3_ml, col3_mr, xlim_AB, star_off_AB)
+        draw_box (mcoef[,p], col_light[p], "grey75", col3_ml, col3_mr, xlim_AB)
     }
 
     # ---- partial hist + box (panel column 4) ----
-    draw_hist(ucoef[,p], col_light[p], muc[p], upsym[p], col4_ml, col4_mr)
-    draw_box (ucoef[,p], col_light[p], "grey75", col4_ml, col4_mr)
+    draw_hist(ucoef[,p], col_light[p], muc[p], upsym[p], col4_ml, col4_mr, xlim_C, star_off_C)
+    draw_box (ucoef[,p], col_light[p], "grey75", col4_ml, col4_mr, xlim_C)
 
-    # ---- between-predictor gap, or bottom axis + legend on the last row ----
+    # ---- between-predictor gap, or bottom axis on the last row ----
     if (i < vn) {
-        draw_gap(col2_ml, col2_mr); draw_gap(col3_ml, col3_mr); draw_gap(col4_ml, col4_mr)
+        draw_gap(col2_ml, col2_mr, xlim_AB); draw_gap(col3_ml, col3_mr, xlim_AB); draw_gap(col4_ml, col4_mr, xlim_C)
     } else {
-        draw_axis_row(col2_ml, col2_mr); draw_axis_row(col3_ml, col3_mr); draw_axis_row(col4_ml, col4_mr)
-        draw_legend()
+        draw_axis_row(col2_ml, col2_mr, xlim_AB); draw_axis_row(col3_ml, col3_mr, xlim_AB); draw_axis_row(col4_ml, col4_mr, xlim_C)
     }
 }
+draw_legend()
 
 dev.off()
 

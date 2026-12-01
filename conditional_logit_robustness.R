@@ -24,9 +24,11 @@
 # setwd("PATH/TO/graph_friendship")  # uncomment and edit to point at this repo, or run from this directory
 if(!require(survival)) install.packages("survival"); require(survival)
 
-cat("loading data...\n")
-dat <- read.csv("alldata.csv")
-cat("rows:", nrow(dat), "\n")
+# The pooled clogit fit is slow; it is cached in conditional_logit_fit.Rdata and
+# reused unless the script is run with --refit (the plotting section needs only
+# coef_tab).
+CACHE <- "conditional_logit_fit.Rdata"
+use_cache <- file.exists(CACHE) && !("--refit" %in% commandArgs(TRUE))
 
 # --- predictor registry: identical to analyze_nets.R / compute_mcoef.R ---
 predictor_registry <- data.frame(
@@ -69,6 +71,13 @@ predictor_registry$cat <- sapply(predictor_registry$col, function(x)
 catnames    <- c("Target", "Dyad", "Network", "Self")
 catcol_dark <- c("#2CA02C", "#FF7F0E", "#9467BD", "#1F77B4")
 
+if (use_cache) {
+cat("loading cached fit (run with --refit to refit)\n")
+load(CACHE)
+} else {
+cat("loading data...\n")
+dat <- read.csv("alldata.csv")
+cat("rows:", nrow(dat), "\n")
 zscore_cols <- setdiff(predictor_registry$col, "samecom")   # samecom is binary, not z-scored (matches analyze_nets.R)
 dat[, zscore_cols] <- scale(dat[, zscore_cols])
 
@@ -110,6 +119,9 @@ cat("Spearman r (same, rank-based):", round(r_concordance_rank, 4), "\n")
 
 save(fit, coef_tab, file = "conditional_logit_fit.Rdata")
 cat("\nsaved conditional_logit_results.csv and conditional_logit_fit.Rdata\n")
+}
+r_concordance <- cor(coef_tab$clogit_coef, coef_tab$lpm_partial_mean, method = "pearson")
+r_concordance_rank <- cor(coef_tab$clogit_coef, coef_tab$lpm_partial_mean, method = "spearman")
 
 # ===========================================================================
 # Visualization -- for inspecting the concordance between the two methods,
@@ -160,18 +172,38 @@ mtext("* marks the 7 predictors where the two methods disagree in sign (all smal
     side = 1, line = -1, outer = TRUE, cex = 0.8, col = "grey40")
 
 # --- panel B: scatter, clogit vs LPM partial ---
+# The two methods' coefficients are on very different scales (clogit's are
+# roughly 5-10x the LPM's in magnitude), so a literal y=x line would barely
+# graze the point cloud if forced onto a shared symmetric range. Each axis
+# keeps its own natural scale (as before); the "equality" reference line
+# instead runs corner-to-corner of the plot box, which is what reads
+# visually as a diagonal trend line here regardless of the two methods'
+# different units.
 layout(1)
 par(mai = c(1, 1, 0.6, 0.3))
 plot(coef_tab$lpm_partial_mean, coef_tab$clogit_coef, pch = 16, col = coef_tab$col, cex = 1.3,
     xlab = "Linear probability model (mean partial coefficient)",
-    ylab = "Pooled conditional logit coefficient",
-    main = sprintf("Conditional logit vs. linear probability model\nsign agreement: %d/%d, Spearman r = %.2f",
-                   sum(coef_tab$sign_agree), n, r_concordance_rank))
+    ylab = "Pooled conditional logit coefficient")
 abline(h = 0, v = 0, lty = 2, col = "grey60")
-flag <- coef_tab$name %in% c("Mutual friends", "Target distance")
-label_pos <- ifelse(coef_tab$lpm_partial_mean[flag] < 0, 4, 3)
-text(coef_tab$lpm_partial_mean[flag], coef_tab$clogit_coef[flag], coef_tab$name[flag],
-    pos = label_pos, cex = 0.8, font = 2, xpd = NA)
+usr <- par("usr")
+segments(usr[1], usr[3], usr[2], usr[4], lty = 1, col = "grey70")
+# Pearson r, offset just above the diagonal near its upper-right end so it
+# sits close to the line without overlapping it or any point
+# CHANGED: the label's HEIGHT stays pinned to the line at the original
+# reference point (0.78 along it) -- only its horizontal position moves
+# further left from there (label_x), so this is a pure leftward shift, not
+# a slide down the diagonal (sliding down re-introduced the overlap, since
+# the offset above the line stays constant along the line's own slope).
+# Moving left while holding height fixed only increases clearance, since
+# the (rising) line is lower at any point left of the original anchor.
+r_x_ref <- usr[1] + 0.78 * (usr[2] - usr[1])
+r_y_on_line <- usr[3] + (usr[4] - usr[3]) * (r_x_ref - usr[1]) / (usr[2] - usr[1])
+label_y <- r_y_on_line + 0.06 * (usr[4] - usr[3])
+label_x <- usr[1] + 0.50 * (usr[2] - usr[1])
+text(label_x, label_y,
+    as.expression(bquote(bold("Pearson ") * bolditalic("r") * bold(.(sprintf(" = %.2f,  Spearman ", r_concordance))) *
+                         rho * bold(.(sprintf(" = %.2f", r_concordance_rank))))),
+    cex = 0.9, font = 2, xpd = NA)
 legend("bottomright", legend = catnames, col = catcol_dark, pch = 16, bty = "n", cex = 0.85)
 
 dev.off()
